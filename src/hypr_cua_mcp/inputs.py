@@ -220,17 +220,18 @@ def type_text(text: str, checkpoint: Callable[[], None] | None = None) -> None:
     (uinput has no unicode-compose path); embedded newlines are Enter.
     Characters go out _KEY_GAP_S apart so the compositor keeps up with its event ring.
 
-    `checkpoint`, if given, runs before each character and may raise to stop typing."""
+    `checkpoint`, if given, runs right before each character goes out (after the gap)
+    and may raise to stop typing."""
     ui = _device()
     typed = False
     for ch in text:
         m = _CHAR.get(ch)
         if m is None:
             continue  # best-effort: skip chars we can't map on a US layout
-        if checkpoint is not None:
-            checkpoint()
         if typed:
             time.sleep(_KEY_GAP_S)
+        if checkpoint is not None:
+            checkpoint()
         code, shift = m
         _tap(ui, code, shift)
         typed = True

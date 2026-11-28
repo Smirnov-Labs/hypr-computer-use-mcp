@@ -167,6 +167,28 @@ def test_long_text_reaches_a_slow_reader_complete_and_in_order(monkeypatch):
     assert reader.text == text
 
 
+class _Cancelled(Exception):
+    pass
+
+
+def test_a_cancel_during_the_gap_stops_the_next_character(ui, monkeypatch):
+    cancelled = False
+
+    def sleep(seconds):  # the cancel arrives while type_text waits between characters
+        nonlocal cancelled
+        cancelled = True
+
+    def checkpoint():
+        if cancelled:
+            raise _Cancelled
+
+    monkeypatch.setattr(inputs.time, "sleep", sleep)
+    with pytest.raises(_Cancelled):
+        inputs.type_text("a\n", checkpoint=checkpoint)
+    assert (e.EV_KEY, e.KEY_A, 1) in ui.events
+    assert (e.EV_KEY, e.KEY_ENTER, 1) not in ui.events  # a stray Enter would submit the half-typed text
+
+
 def test_key_chord_order_ctrl_s(ui):
     inputs.key("ctrl+s")
     seq = [(c, v) for (t, c, v) in ui.events if t == e.EV_KEY]

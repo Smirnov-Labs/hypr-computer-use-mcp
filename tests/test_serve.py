@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import socket
+import threading
 import time
 
 import anyio
@@ -176,26 +177,46 @@ def test_a_cancelled_type_text_stops_typing_and_frees_the_desktop(keys):
     anyio.run(main)
 
 
+class _WatchedLock:
+    """The desktop lock, with events for a tool call starting to wait for it and
+    leaving it. The test holds it through `inner` so its own use sets no event."""
+
+    def __init__(self):
+        self.inner = threading.RLock()
+        self.waiting, self.left = threading.Event(), threading.Event()
+
+    def __enter__(self):
+        self.waiting.set()
+        self.inner.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self.inner.release()
+        self.left.set()
+
+
 def test_a_call_cancelled_while_waiting_for_the_desktop_does_nothing(keys, monkeypatch):
     focused = []
     monkeypatch.setattr(hyprtree, "find_window", lambda cid: {"id": cid})
     monkeypatch.setattr(hyprcontrol, "focus_window", lambda cid: focused.append(cid) or True)
+    lock = _WatchedLock()
+    monkeypatch.setattr(server, "_DESKTOP", lock)
 
     async def main():
         with anyio.fail_after(10):
             async with anyio.create_task_group() as tg:
                 client = await _pair(tg)
                 await client.start()
-                server._DESKTOP.acquire()  # another session's action is running
+                lock.inner.acquire()  # another session's action is running
                 try:
                     await _send(client, _type_call(7, {"text": "hello", "con_id": "0xa"}))
-                    await anyio.sleep(0.05)
+                    assert await anyio.to_thread.run_sync(lock.waiting.wait, 2)
                     await _send(client, _cancel(7))
-                    await anyio.sleep(0.05)
+                    await client.request("ping")  # answered in order, so the cancel has been read
                 finally:
-                    server._DESKTOP.release()
-                await anyio.sleep(0.2)  # still connected: the queued call has had the lock
-                assert focused == [] and keys.downs == []
+                    lock.inner.release()
+                assert await anyio.to_thread.run_sync(lock.left.wait, 2)  # the queued call has run
+                assert focused == [] and keys.downs == []  # still connected
                 await client.stream.aclose()
 
     anyio.run(main)
