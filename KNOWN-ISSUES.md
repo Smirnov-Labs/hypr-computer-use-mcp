@@ -35,7 +35,8 @@ terminal).
 characters take about 16 seconds. Without that gap the kernel drops keys from
 anything longer than a line (see [gotchas](docs/gotchas.md)). If the compositor
 stops reading input for more than about 120 ms mid-string, keys can still be lost.
-Paste long blobs instead.
+Paste long blobs instead. If the client cancels the call or disconnects, typing
+stops at the next character.
 
 ## Scaled monitors are unverified
 

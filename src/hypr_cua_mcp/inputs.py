@@ -16,6 +16,7 @@ import json
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 
 from evdev import AbsInfo, UInput
 from evdev import ecodes as e
@@ -214,16 +215,20 @@ def _tap(ui: UInput, code: int, shift: bool = False) -> None:
         ui.write(e.EV_KEY, e.KEY_LEFTSHIFT, 0); ui.syn()
 
 
-def type_text(text: str) -> None:
+def type_text(text: str, checkpoint: Callable[[], None] | None = None) -> None:
     """Type US-ASCII text. Characters outside the ASCII keymap are skipped
     (uinput has no unicode-compose path); embedded newlines are Enter.
-    Characters go out _KEY_GAP_S apart so the compositor's event ring can't overflow."""
+    Characters go out _KEY_GAP_S apart so the compositor keeps up with its event ring.
+
+    `checkpoint`, if given, runs before each character and may raise to stop typing."""
     ui = _device()
     typed = False
     for ch in text:
         m = _CHAR.get(ch)
         if m is None:
             continue  # best-effort: skip chars we can't map on a US layout
+        if checkpoint is not None:
+            checkpoint()
         if typed:
             time.sleep(_KEY_GAP_S)
         code, shift = m
