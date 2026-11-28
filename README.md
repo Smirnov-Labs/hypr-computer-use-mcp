@@ -286,6 +286,7 @@ configs, add an `"env": {…}` block next to `command`.
 
 - Typing is US-ASCII only: `type_text` skips any other character. For anything
   else, `write_clipboard` and paste.
+- `type_text` types about 125 characters a second. Paste long blobs instead.
 - Capture on monitors with scale ≠ 1 is untested, and the crop is likely off there.
 - The synthetic pointer doesn't hover-focus. Click to focus, or use
   `move_mouse(follow=True)`.
