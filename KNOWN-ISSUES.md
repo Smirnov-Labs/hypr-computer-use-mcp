@@ -31,6 +31,13 @@ outside that map. Non-US xkb layouts are untested. For exact text,
 `write_clipboard` and paste instead (`key("ctrl+v")`, or `ctrl+shift+v` in a
 terminal).
 
+`type_text` leaves 8 ms between characters, about 125 a second, so 2,000
+characters take about 16 seconds. Without that gap the kernel drops keys from
+anything longer than a line (see [gotchas](docs/gotchas.md)). If the compositor
+stops reading input for more than about 120 ms mid-string, keys can still be lost.
+Paste long blobs instead. If the client cancels the call or disconnects, typing
+stops at the next character.
+
 ## Scaled monitors are unverified
 
 The window tree and the pointer work in logical layout pixels, so they agree on a

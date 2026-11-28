@@ -69,7 +69,10 @@ scaled monitors is still open — see [`KNOWN-ISSUES.md`](../KNOWN-ISSUES.md).)
 keyboard, `INPUT_PROP_POINTER`) that the server process owns for its lifetime.
 Global pixels map to the device's abs axes by `abs = pixel * 65535 / layout_extent`
 (extent from `hyprctl monitors`, read on every pointer action; the compositor maps `[0,65535]` onto the layout,
-verified ~1px). Buttons/wheel/keys emit directly. Because these are *real* input
+verified ~1px). Buttons, wheel and key chords emit directly; `type_text` waits 8 ms
+between characters so the compositor keeps up with the kernel's event ring (see
+`docs/gotchas.md`), and stops at the next character if the request is cancelled.
+Because these are *real* input
 events, they reset the compositor idle timer — no synthetic-input self-lock, no
 `ydotoold` daemon. See `docs/gotchas.md` for why ydotool (2× abs coords, no
 scroll) was rejected.
@@ -108,7 +111,7 @@ worker threads, as in stdio mode.
 |---|---|
 | Screenshot frames (`coords.FrameStore`) | Per session, keyed by the `session_key` contextvar. Ids carry a random per-process prefix. |
 | uinput device, browser, tmux socket | Shared |
-| Desktop actions | Serialized by one lock (`server._desktop_action`) |
+| Desktop actions | Serialized by one lock (`server._desktop_action`); a call cancelled while it waits for the lock does nothing |
 
 When the service restarts, the connector answers each request still waiting with
 error -32000 ("the operation may have completed"). It reconnects on the next request

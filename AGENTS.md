@@ -80,7 +80,9 @@ lessons in [`docs/gotchas.md`](docs/gotchas.md). The short version:
 - **Desktop-acting tools take `@_desktop_action`.** One process-wide lock keeps two
   sessions' focus-then-type and clicks from interleaving in the shared server. Put it
   under `@mcp.tool(...)` on any new tool that sends input or moves focus. Read-only
-  tools don't take it.
+  tools don't take it. A call cancelled while it waits for the lock does nothing; a
+  tool that runs for seconds checks `_raise_if_cancelled()` as it goes, like
+  `type_text`.
 - **Per-session state is keyed by `coords.session_key`.** The shared server sets it
   per connection before the transport starts. Module-level "last thing" state that
   one session can overwrite for another is a bug.

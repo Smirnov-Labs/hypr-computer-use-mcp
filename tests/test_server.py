@@ -23,7 +23,7 @@ def test_type_text_raises_and_does_not_type_when_focus_fails(monkeypatch):
     monkeypatch.setattr(hyprtree, "find_window", lambda cid: {"id": cid})
     monkeypatch.setattr(hyprcontrol, "focus_window", lambda cid: False)  # focus didn't land
     typed = []
-    monkeypatch.setattr(inputs, "type_text", lambda t: typed.append(t))
+    monkeypatch.setattr(inputs, "type_text", lambda t, checkpoint=None: typed.append(t))
     with pytest.raises(Exception):
         server.type_text("rm -rf /", con_id="0xabc")
     assert typed == []  # the whole point: no keystrokes went anywhere
@@ -363,7 +363,7 @@ def test_desktop_tools_run_one_at_a_time(monkeypatch):
 
     monkeypatch.setattr(hyprtree, "find_window", lambda cid: {"id": cid})
     monkeypatch.setattr(hyprcontrol, "focus_window", slow_focus)
-    monkeypatch.setattr(inputs, "type_text", lambda t: events.append("type"))
+    monkeypatch.setattr(inputs, "type_text", lambda t, checkpoint=None: events.append("type"))
     monkeypatch.setattr(inputs, "click", lambda gx, gy, button="left": events.append("click"))
     typer = threading.Thread(target=server.type_text, args=("hi",), kwargs={"con_id": "0xa"})
     typer.start()

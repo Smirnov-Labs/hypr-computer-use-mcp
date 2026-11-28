@@ -24,6 +24,7 @@ import os
 import sys
 import threading
 
+from anyio import from_thread
 from mcp.server.mcpserver import MCPServer, Image
 
 from . import __version__, browser, capture, cdp, clipboard, coords, hyprcontrol, hyprtree, inputs, taskrunner, tmux
@@ -45,12 +46,28 @@ _DESKTOP = threading.RLock()
 
 def _desktop_action(fn):
     """Run a tool that acts on the desktop under one process-wide lock, so two
-    sessions' focus-then-type or clicks can't interleave. Read-only tools skip it."""
+    sessions' focus-then-type or clicks can't interleave. A call cancelled while it
+    waited for the lock does nothing. Read-only tools skip it."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         with _DESKTOP:
+            _raise_if_cancelled()
             return fn(*args, **kwargs)
     return wrapper
+
+
+def _raise_if_cancelled() -> None:
+    """Raise once the client cancels the MCP request running this tool, or leaves.
+
+    The SDK runs a sync tool in an AnyIO worker thread and lets the thread finish
+    even after the request is cancelled. Paced typing holds the desktop lock for
+    seconds, so _desktop_action calls this once it has the lock, and type_text calls
+    it between characters. Outside a worker thread (selftest, direct calls) it does
+    nothing."""
+    try:
+        from_thread.check_cancelled()
+    except RuntimeError:  # not in an AnyIO worker thread
+        pass
 
 
 def _shot_response(shot: capture.Shot):
@@ -237,12 +254,13 @@ def type_text(text: str, con_id: str | None = None) -> str:
     first and fail (no keystrokes sent) if that focus can't be verified.
 
     NOTE: US-ASCII only (uinput has no unicode-compose path); unmapped characters
-    are skipped, and embedded newlines are Enter keypresses.
+    are skipped, and embedded newlines are Enter keypresses. Types about 125
+    characters a second; for long text, write_clipboard and paste instead.
     """
     if con_id is not None:
         _focus_or_raise(con_id)
     inputs.reset_idle()
-    inputs.type_text(text)
+    inputs.type_text(text, checkpoint=_raise_if_cancelled)
     return f"typed {len(text)} chars" + (f" into {con_id}" if con_id is not None else "")
 
 

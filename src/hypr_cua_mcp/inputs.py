@@ -16,6 +16,7 @@ import json
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 
 from evdev import AbsInfo, UInput
 from evdev import ecodes as e
@@ -24,6 +25,18 @@ CMD_TIMEOUT = 5
 _ABS_MAX = 65535       # absolute-axis resolution; compositor maps [0,_ABS_MAX] -> layout extent
 _SETTLE_S = 1.0        # one-time wait for the compositor to bind the new uinput device
 _CLICK_GAP_S = 0.02    # spacing between repeats so multi-clicks register distinctly
+
+# Pause between typed characters. The kernel gives each reader of our device (the
+# compositor's libinput) a ring of 128 events: 8 packets of 12 for these
+# capabilities, rounded up to a power of two (drivers/input/evdev.c). A character
+# costs 4 events, or 8 with shift. If the reader falls a full ring behind, the
+# kernel discards the unread events and libinput resyncs from the current key
+# state, so characters go missing and a later key can land early. Written back to
+# back, anything over about 16 to 32 characters overflows the ring before Hyprland
+# reads it. At 8 ms a character the compositor has to stop reading for about 120 ms
+# (240 ms for unshifted text) to lose a key; typing runs at about 125 characters a
+# second.
+_KEY_GAP_S = 0.008
 
 _BUTTON = {"left": e.BTN_LEFT, "middle": e.BTN_MIDDLE, "right": e.BTN_RIGHT}
 
@@ -202,16 +215,26 @@ def _tap(ui: UInput, code: int, shift: bool = False) -> None:
         ui.write(e.EV_KEY, e.KEY_LEFTSHIFT, 0); ui.syn()
 
 
-def type_text(text: str) -> None:
+def type_text(text: str, checkpoint: Callable[[], None] | None = None) -> None:
     """Type US-ASCII text. Characters outside the ASCII keymap are skipped
-    (uinput has no unicode-compose path); embedded newlines are Enter."""
+    (uinput has no unicode-compose path); embedded newlines are Enter.
+    Characters go out _KEY_GAP_S apart so the compositor keeps up with its event ring.
+
+    `checkpoint`, if given, runs right before each character goes out (after the gap)
+    and may raise to stop typing."""
     ui = _device()
+    typed = False
     for ch in text:
         m = _CHAR.get(ch)
         if m is None:
             continue  # best-effort: skip chars we can't map on a US layout
+        if typed:
+            time.sleep(_KEY_GAP_S)
+        if checkpoint is not None:
+            checkpoint()
         code, shift = m
         _tap(ui, code, shift)
+        typed = True
 
 
 def _resolve_key(token: str) -> tuple[int, bool]:

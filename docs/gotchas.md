@@ -53,6 +53,15 @@ and won't move the cursor). Findings:
 - **Real input resets idle:** uinput events are genuine input, so they reset the
   compositor idle timer — none of the X11 synthetic-input self-lock problem, hence
   `inputs.reset_idle()` is a no-op.
+- **Pace typed text, or the kernel drops it:** each reader of the device (Hyprland's
+  libinput) gets a kernel ring of 128 events. That is 8 packets of 12 events for
+  these capabilities, rounded up to a power of two (`drivers/input/evdev.c`). A
+  typed character is 4 events, or 8 with shift. Written back to back, a long string
+  overflows the ring before Hyprland reads it. The kernel then throws away the
+  unread events and queues `SYN_DROPPED`, and libevdev resyncs from the current key
+  state. Characters go missing, and the key that happens to be down at the resync
+  lands ahead of keys still queued. Short strings fit in the ring. This is why
+  `type_text` waits `inputs._KEY_GAP_S` (8 ms) between characters.
 
 ## `follow_mouse = 1` steals focus
 
