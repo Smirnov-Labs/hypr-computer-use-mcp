@@ -3,10 +3,7 @@ import json
 import threading
 import time
 
-import anyio
 import pytest
-from evdev import ecodes as e
-from mcp.client import Client
 
 from hypr_cua_mcp import (
     browser, cdp, clipboard, coords, hyprcontrol, hyprtree, inputs, server, taskrunner, tmux,
@@ -380,58 +377,6 @@ def test_desktop_tools_run_one_at_a_time(monkeypatch):
     clicker.join(2)
     assert not typer.is_alive() and not clicker.is_alive()
     assert events == ["focus", "type", "click"]
-
-
-class _KeyDowns:
-    """A fake device that records key presses and flags the third one."""
-
-    def __init__(self):
-        self.downs, self.third = [], threading.Event()
-
-    def write(self, etype, code, value):
-        if etype == e.EV_KEY and value == 1:
-            self.downs.append(code)
-            if len(self.downs) == 3:
-                self.third.set()
-
-    def syn(self):
-        pass
-
-
-def test_a_cancelled_type_text_stops_typing(monkeypatch):
-    ui = _KeyDowns()
-    monkeypatch.setattr(inputs, "_device", lambda: ui)
-
-    async def main():
-        async with Client(server.mcp) as client:
-            with anyio.CancelScope() as scope:  # the client gives up mid-call
-                async with anyio.create_task_group() as tg:
-                    tg.start_soon(client.call_tool, "type_text", {"text": "x" * 200})
-                    await anyio.to_thread.run_sync(ui.third.wait, 2)
-                    scope.cancel()
-
-    anyio.run(main)
-    assert 3 <= len(ui.downs) < 10  # it stopped, and _desktop_action released the lock
-
-
-def test_type_text_cancelled_while_waiting_for_the_desktop_types_nothing(monkeypatch):
-    ui = _KeyDowns()
-    monkeypatch.setattr(inputs, "_device", lambda: ui)
-
-    async def main():
-        async with Client(server.mcp) as client:
-            with anyio.CancelScope() as scope:
-                async with anyio.create_task_group() as tg:
-                    server._DESKTOP.acquire()  # another session's action is running
-                    try:
-                        tg.start_soon(client.call_tool, "type_text", {"text": "hello"})
-                        await anyio.sleep(0.05)
-                        scope.cancel()
-                    finally:
-                        server._DESKTOP.release()
-
-    anyio.run(main)
-    assert ui.downs == []
 
 
 def test_wrapped_desktop_tools_keep_their_schema():

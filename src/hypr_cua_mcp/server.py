@@ -46,10 +46,12 @@ _DESKTOP = threading.RLock()
 
 def _desktop_action(fn):
     """Run a tool that acts on the desktop under one process-wide lock, so two
-    sessions' focus-then-type or clicks can't interleave. Read-only tools skip it."""
+    sessions' focus-then-type or clicks can't interleave. A call cancelled while it
+    waited for the lock does nothing. Read-only tools skip it."""
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         with _DESKTOP:
+            _raise_if_cancelled()
             return fn(*args, **kwargs)
     return wrapper
 
@@ -58,9 +60,10 @@ def _raise_if_cancelled() -> None:
     """Raise once the client cancels the MCP request running this tool, or leaves.
 
     The SDK runs a sync tool in an AnyIO worker thread and lets the thread finish
-    even after the request is cancelled. Paced typing takes seconds, so type_text
-    calls this between characters to stop typing and free the desktop lock. Outside
-    a worker thread (selftest, direct calls) it does nothing."""
+    even after the request is cancelled. Paced typing holds the desktop lock for
+    seconds, so _desktop_action calls this once it has the lock, and type_text calls
+    it between characters. Outside a worker thread (selftest, direct calls) it does
+    nothing."""
     try:
         from_thread.check_cancelled()
     except RuntimeError:  # not in an AnyIO worker thread

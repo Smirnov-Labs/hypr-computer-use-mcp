@@ -111,7 +111,7 @@ worker threads, as in stdio mode.
 |---|---|
 | Screenshot frames (`coords.FrameStore`) | Per session, keyed by the `session_key` contextvar. Ids carry a random per-process prefix. |
 | uinput device, browser, tmux socket | Shared |
-| Desktop actions | Serialized by one lock (`server._desktop_action`) |
+| Desktop actions | Serialized by one lock (`server._desktop_action`); a call cancelled while it waits for the lock does nothing |
 
 When the service restarts, the connector answers each request still waiting with
 error -32000 ("the operation may have completed"). It reconnects on the next request

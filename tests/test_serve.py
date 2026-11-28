@@ -11,7 +11,7 @@ import anyio.abc
 import pytest
 from anyio.streams.buffered import BufferedByteReceiveStream
 
-from hypr_cua_mcp import capture, coords, hyprtree, inputs, serve, tmux
+from hypr_cua_mcp import capture, coords, hyprcontrol, hyprtree, inputs, serve, server, tmux
 from hypr_cua_mcp.coords import CaptureFrame
 
 
@@ -133,6 +133,87 @@ def test_a_closed_connection_ends_its_session_and_drops_its_frames(desktop):
 
     anyio.run(main)
     assert coords.frames._last == {}
+
+
+# --- a cancelled or abandoned type_text stops (typing 200 characters takes 1.6 s) ---
+
+async def _send(client, msg):
+    await client.stream.send((json.dumps(msg) + "\n").encode())
+
+
+def _type_call(rid, args):
+    return {"jsonrpc": "2.0", "id": rid, "method": "tools/call",
+            "params": {"name": "type_text", "arguments": args}}
+
+
+def _cancel(rid):
+    return {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": rid}}
+
+
+def _desktop_free_within(seconds):
+    """Whether another desktop action could take the lock within `seconds`."""
+    if not server._DESKTOP.acquire(timeout=seconds):
+        return False
+    server._DESKTOP.release()
+    return True
+
+
+def test_a_cancelled_type_text_stops_typing_and_frees_the_desktop(keys):
+    async def main():
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tg:
+                client = await _pair(tg)
+                await client.start()
+                await _send(client, _type_call(7, {"text": "X" * 200}))  # every character shifted
+                await anyio.to_thread.run_sync(keys.third.wait, 2)
+                await _send(client, _cancel(7))
+                # still connected, so the cancel notification is what stops it
+                assert await anyio.to_thread.run_sync(_desktop_free_within, 0.5)
+                assert 3 <= len(keys.downs) < 10
+                assert keys.held == set()  # it stopped between keystrokes; shift is up
+                await client.stream.aclose()
+
+    anyio.run(main)
+
+
+def test_a_call_cancelled_while_waiting_for_the_desktop_does_nothing(keys, monkeypatch):
+    focused = []
+    monkeypatch.setattr(hyprtree, "find_window", lambda cid: {"id": cid})
+    monkeypatch.setattr(hyprcontrol, "focus_window", lambda cid: focused.append(cid) or True)
+
+    async def main():
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tg:
+                client = await _pair(tg)
+                await client.start()
+                server._DESKTOP.acquire()  # another session's action is running
+                try:
+                    await _send(client, _type_call(7, {"text": "hello", "con_id": "0xa"}))
+                    await anyio.sleep(0.05)
+                    await _send(client, _cancel(7))
+                    await anyio.sleep(0.05)
+                finally:
+                    server._DESKTOP.release()
+                await anyio.sleep(0.2)  # still connected: the queued call has had the lock
+                assert focused == [] and keys.downs == []
+                await client.stream.aclose()
+
+    anyio.run(main)
+
+
+def test_a_client_that_leaves_mid_type_text_stops_the_typing(keys):
+    async def main():
+        with anyio.fail_after(10):
+            async with anyio.create_task_group() as tg:
+                client = await _pair(tg)
+                await client.start()
+                await _send(client, _type_call(7, {"text": "x" * 200}))
+                await anyio.to_thread.run_sync(keys.third.wait, 2)
+                await client.stream.aclose()  # the client leaves without cancelling
+            # the task group exits only once serve_connection has returned
+
+    anyio.run(main)
+    assert 3 <= len(keys.downs) < 10
 
 
 def test_a_client_gone_before_its_reply_is_not_logged_as_an_error(monkeypatch, caplog):
